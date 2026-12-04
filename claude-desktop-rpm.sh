@@ -65,16 +65,26 @@ app_running() { pgrep -f "^$APP_DIR/claude-desktop" >/dev/null; }
 # Writes the signed text of $1 to $2, only if the pinned key itself made a good signature.
 # A good signature alone is not enough: key.asc could carry a second key.
 verify_inrelease() {
-  local status=$2.status
-  gpg -q --status-fd 3 --decrypt "$1" 3>"$status" >"$2" 2>/dev/null || die "InRelease signature check failed"
+  gpg -q --status-fd 3 --decrypt "$1" 3>"$2.status" >"$2" 2>/dev/null || die "InRelease signature check failed"
+  pinned_signer "$2.status" InRelease
+}
+
+# Checks $1 (Release) against its detached signature $2 (Release.gpg), with the same pinned-key rule.
+verify_release() {
+  gpg -q --status-fd 3 --verify "$2" "$1" 3>"$1.status" 2>/dev/null || die "Release signature check failed"
+  pinned_signer "$1.status" Release
+}
+
+# Reads gpg's status file $1; $2 names the index in the error.
+pinned_signer() {
   # VALIDSIG: field 3 is the signing (sub)key, the last field its primary key.
   # GOODSIG (by long key ID) is only printed when that key is not expired or revoked.
   awk -v k="$KEY_FPR" '
     $2 == "GOODSIG" { good[$3] = 1 }
     $2 == "VALIDSIG" && $NF == k { pinned[substr($3, length($3) - 15)] = 1 }
-    END { for (id in pinned) if (id in good) exit 0; exit 1 }' "$status" \
-    || die "InRelease is not signed by Anthropic's key ($KEY_FPR), or that key is expired or revoked"
-  rm -f "$status"
+    END { for (id in pinned) if (id in good) exit 0; exit 1 }' "$1" \
+    || die "$2 is not signed by Anthropic's key ($KEY_FPR), or that key is expired or revoked"
+  rm -f "$1"
 }
 
 # Prints "version<TAB>filename<TAB>sha256" of the newest package in the signed index.
@@ -85,8 +95,14 @@ latest_package() {
   gpg -q --import "$work/key.asc" 2>/dev/null
   gpg --with-colons --list-keys | grep -q "^fpr:::::::::$KEY_FPR:" || die "signing key fingerprint mismatch"
 
-  curl "${CURL_OPTS[@]}" -fsSLo "$work/InRelease" "$REPO/dists/stable/InRelease"
-  verify_inrelease "$work/InRelease" "$work/Release"
+  # Like apt: the inline-signed InRelease if the repo has one, else Release with its detached Release.gpg.
+  if curl "${CURL_OPTS[@]}" -fsSLo "$work/InRelease" "$REPO/dists/stable/InRelease" 2>/dev/null; then
+    verify_inrelease "$work/InRelease" "$work/Release"
+  else
+    curl "${CURL_OPTS[@]}" -fsSLo "$work/Release" "$REPO/dists/stable/Release"
+    curl "${CURL_OPTS[@]}" -fsSLo "$work/Release.gpg" "$REPO/dists/stable/Release.gpg"
+    verify_release "$work/Release" "$work/Release.gpg"
+  fi
 
   # An expired index could be an old signed copy replayed to hold back updates.
   local until until_s

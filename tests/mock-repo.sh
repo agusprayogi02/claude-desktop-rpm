@@ -45,8 +45,14 @@ build_repo() {
   vu="Valid-Until: $(date -u -d "$until days" '+%a, %d %b %Y %H:%M:%S UTC')"
   [ "$tamper" = novaliduntil ] && vu=
   printf 'Origin: Mock\nSuite: stable\n%s\nSHA256:\n %s %s main/binary-%s/Packages\n' "$vu" "$psha" "$psize" "$ARCH" > "$S/Release"
-  gpg -q --batch -u "$ATK_FPR" --clearsign -o "$m/dists/stable/InRelease" "$S/Release" 2>/dev/null
-  [ "$tamper" = badsig ] && sed -i 's/^Origin: Mock/Origin: Mocc/' "$m/dists/stable/InRelease"
+  if [ "${DETACHED:-}" ]; then # no InRelease: Release plus a detached Release.gpg
+    cp "$S/Release" "$m/dists/stable/Release"
+    gpg -q --batch -u "$ATK_FPR" --detach-sign -o "$m/dists/stable/Release.gpg" "$S/Release" 2>/dev/null
+    [ "$tamper" = badsig ] && sed -i 's/^Origin: Mock/Origin: Mocc/' "$m/dists/stable/Release"
+  else
+    gpg -q --batch -u "$ATK_FPR" --clearsign -o "$m/dists/stable/InRelease" "$S/Release" 2>/dev/null
+    [ "$tamper" = badsig ] && sed -i 's/^Origin: Mock/Origin: Mocc/' "$m/dists/stable/InRelease"
+  fi
   cp "$keyfile" "$m/key.asc"
 }
 
@@ -104,6 +110,21 @@ for t in badsig expired novaliduntil packages deb path; do
   build_repo "$S/attacker.asc" 99.0.0 "$t"
   run "tampered $t" refused "$want"
 done
+
+echo "== a repo with only Release and a detached Release.gpg (no InRelease)"
+export DETACHED=1
+build_repo "$S/attacker.asc" 99.0.0; pin "$ATK_FPR"
+run "detached signature installs" installed "installed Claude Desktop 99.0.0"
+build_repo "$S/attacker.asc" 99.0.0 badsig
+run "tampered detached Release refused" refused "Release signature check failed"
+build_repo "$S/both.asc" 99.0.0; pin "$REAL_FPR"
+run "second key's detached signature refused" refused "Release is not signed by Anthropic's key"
+for t in expired packages; do
+  case $t in expired) want="index expired" ;; packages) want="Packages index checksum mismatch" ;; esac
+  build_repo "$S/attacker.asc" 99.0.0 "$t"; pin "$ATK_FPR"
+  run "detached, tampered $t" refused "$want"
+done
+unset DETACHED
 
 echo "== self-update takes only a release that matches its SHA256SUMS"
 # self_update <what> <updated|refused> <text> <sums line tamper: ok|wrong|missing>

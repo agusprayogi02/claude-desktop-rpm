@@ -35,7 +35,7 @@ tests/sandbox.sh   # needs podman; SKIP_COWORK=1 skips the QEMU download
 
 `tests/e2e.sh` downloads the real package from Anthropic and installs it into a temporary folder, so it never touches `~/.local`. It checks:
 
-- [ ] the signing key, `InRelease` signature and both checksums pass (any failure stops the install)
+- [ ] the signing key, `InRelease` (or `Release.gpg`) signature and both checksums pass (any failure stops the install)
 - [ ] Anthropic's real index is accepted; an index signed by a second key in `key.asc`, or by an expired pinned key, is refused; unsigned text after the signature is dropped
 - [ ] `update` refuses to install an older version
 - [ ] `self-update` installs the latest release's script, it matches the published `SHA256SUMS`, and a second run changes nothing
