@@ -89,16 +89,27 @@ verify_detached_release() {
   verify_release_signer "$status" Release
 }
 
+# Download Release and Release.gpg into $1 and verify them.
+fetch_detached_release() {
+  local work=$1 base=$REPO/dists/stable
+  curl "${CURL_OPTS[@]}" -fsSLo "$work/Release" "$base/Release" || die "could not download Release"
+  curl "${CURL_OPTS[@]}" -fsSLo "$work/Release.gpg" "$base/Release.gpg" || die "could not download Release.gpg"
+  verify_detached_release "$work/Release.gpg" "$work/Release"
+}
+
 # Leave a verified Release file in $1, regardless of how the signature was published.
 fetch_release() {
-  local work=$1 base=$REPO/dists/stable http rc=0
+  local work=$1 base=$REPO/dists/stable http rc=0 why
   http=$(curl "${CURL_OPTS[@]}" -fsLo "$work/InRelease" -w '%{http_code}' "$base/InRelease") || rc=$?
   case "$rc:$http" in
-    0:200) verify_inrelease "$work/InRelease" "$work/Release" ;;
-    22:404) # Only a missing InRelease allows the detached signature, not a failed verification.
-      curl "${CURL_OPTS[@]}" -fsSLo "$work/Release" "$base/Release" || die "could not download Release"
-      curl "${CURL_OPTS[@]}" -fsSLo "$work/Release.gpg" "$base/Release.gpg" || die "could not download Release.gpg"
-      verify_detached_release "$work/Release.gpg" "$work/Release" ;;
+    0:200)
+      # Anthropic once published an InRelease that gpg calls BAD (December 2026) next to a good Release.gpg.
+      # Use Release.gpg only after that failure or a 404, under the same checks; if it fails too, show the InRelease error.
+      if ! why=$( (verify_inrelease "$work/InRelease" "$work/Release") 2>&1 ); then
+        echo "warning: ${why#error: }; trying Release.gpg" >&2
+        (fetch_detached_release "$work") 2>/dev/null || die "${why#error: }"
+      fi ;;
+    22:404) fetch_detached_release "$work" ;;
     *) die "could not download InRelease (HTTP $http, curl exit $rc)" ;;
   esac
 }
