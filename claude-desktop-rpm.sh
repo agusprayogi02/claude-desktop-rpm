@@ -99,15 +99,17 @@ fetch_detached_release() {
 
 # Leave a verified Release file in $1, regardless of how the signature was published.
 fetch_release() {
-  local work=$1 base=$REPO/dists/stable http rc=0 why
+  local work=$1 base=$REPO/dists/stable http rc=0 why why2
   http=$(curl "${CURL_OPTS[@]}" -fsLo "$work/InRelease" -w '%{http_code}' "$base/InRelease") || rc=$?
   case "$rc:$http" in
     0:200)
       # Anthropic once published an InRelease that gpg calls BAD (December 2026) next to a good Release.gpg.
-      # Use Release.gpg only after that failure or a 404, under the same checks; if it fails too, show the InRelease error.
+      # Use Release.gpg only after that failure or a 404, under the same checks; if it fails too, show both errors.
+      # The verify functions run here with set -e off (inside if/||), so every step in them needs its own || die.
       if ! why=$( (verify_inrelease "$work/InRelease" "$work/Release") 2>&1 ); then
-        echo "warning: ${why#error: }; trying Release.gpg" >&2
-        (fetch_detached_release "$work") 2>/dev/null || die "${why#error: }"
+        why=${why##*error: }
+        echo "warning: $why; trying Release.gpg" >&2
+        why2=$( (fetch_detached_release "$work") 2>&1 ) || die "$why; Release.gpg: ${why2##*error: }"
       fi ;;
     22:404) fetch_detached_release "$work" ;;
     *) die "could not download InRelease (HTTP $http, curl exit $rc)" ;;
