@@ -145,8 +145,11 @@ run "bad InRelease, Release.gpg from a second key refused" refused "InRelease si
 build_repo "$S/attacker.asc" 99.0.0 expired; pin "$ATK_FPR"
 sed -i 's/^Origin: Mock/Origin: Mocc/' "$S/www/dists/stable/InRelease"
 run "bad InRelease, expired Release.gpg refused" refused "index expired"
+build_repo "$S/attacker.asc" 99.0.0 packages; pin "$ATK_FPR"
+sed -i 's/^Origin: Mock/Origin: Mocc/' "$S/www/dists/stable/InRelease"
+run "bad InRelease, good Release.gpg, tampered Packages refused" refused "Packages index checksum mismatch"
 
-echo "== fallback only on HTTP 404 and only with both files"
+echo "== no fallback on other HTTP errors, and only with both files"
 build_repo "$S/attacker.asc" 99.0.0 "" detached
 touch "$S/www/inrelease-500"
 run "HTTP 500 does not fall back" refused "could not download InRelease (HTTP 500, curl exit 22)"
